@@ -126,6 +126,22 @@ async getCoverData(coverUrl: string) : Promise<Result<number[], CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getThumbnailUrls(id: number, files: GalleryFiles[]) : Promise<Result<string[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_thumbnail_urls", { id, files }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewInViewer(comic: Comic, viewerPath: string, startIndex: number) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_in_viewer", { comic, viewerPath, startIndex }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getSyncedComic(comic: Comic) : Promise<Result<Comic, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_synced_comic", { comic }) };

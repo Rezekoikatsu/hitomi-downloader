@@ -5,6 +5,8 @@ import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
 import DownloadButton from './DownloadButton.vue'
 import { PhArrowClockwise } from '@phosphor-icons/vue'
+import { useMessage } from 'naive-ui'
+import { openInViewer } from '../preview.ts'
 
 const { t } = useI18n()
 
@@ -14,6 +16,7 @@ const props = defineProps<{
 }>()
 
 const store = useStore()
+const message = useMessage()
 
 const cover = computed<string | undefined>(() => store.covers.get(props.comic.id))
 
@@ -122,9 +125,9 @@ async function showComicDownloadDirInFileManager() {
           <n-button v-if="comic.isDownloaded === true" size="tiny" @click="showComicDownloadDirInFileManager">
             {{ t('common.open_directory') }}
           </n-button>
+          <n-button size="tiny" class="ml-auto mr-1" @click="openInViewer(comic, 0, message)">用看圖程式預覽</n-button>
           <download-button
             type="primary"
-            class="ml-auto"
             size="tiny"
             :comic-id="comic.id"
             :comic-downloaded="comic.isDownloaded === true" />

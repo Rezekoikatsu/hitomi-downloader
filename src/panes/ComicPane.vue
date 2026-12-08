@@ -6,6 +6,8 @@ import { useI18n } from '../utils.ts'
 import DownloadButton from '../components/DownloadButton.vue'
 import { PhArrowClockwise } from '@phosphor-icons/vue'
 import ComicCard from '../components/ComicCard.vue'
+import { useMessage } from 'naive-ui'
+import { getViewerPath, openInViewer, setViewerPath } from '../preview.ts'
 
 const { t } = useI18n()
 
@@ -16,6 +18,44 @@ defineProps<{
 const store = useStore()
 
 const relatedComics = ref<Comic[]>([])
+
+// ---- 預覽縮圖（Reze 修改版）----
+const message = useMessage()
+const thumbs = ref<(string | undefined)[]>([])
+const thumbLimit = ref<number>(40)
+const viewerPath = ref<string>(getViewerPath())
+let thumbToken = 0
+watch(viewerPath, (v) => setViewerPath(v))
+
+async function loadThumbs() {
+  const comic = store.pickedComic
+  if (comic === undefined) return
+  const token = ++thumbToken
+  thumbs.value = new Array(comic.files.length).fill(undefined)
+  thumbLimit.value = 40
+  const r = await commands.getThumbnailUrls(comic.id, comic.files)
+  if (r.status === 'error' || token !== thumbToken) return
+  const urls = r.data
+  let next = 0
+  const worker = async () => {
+    while (token === thumbToken) {
+      const i = next++
+      if (i >= urls.length) return
+      // 先載入畫面上看得到的前幾頁，其餘等按「顯示全部」再載
+      while (i >= thumbLimit.value && token === thumbToken) await new Promise((res) => setTimeout(res, 300))
+      if (token !== thumbToken) return
+      const d = await commands.getCoverData(urls[i])
+      if (d.status === 'ok' && token === thumbToken) {
+        thumbs.value[i] = URL.createObjectURL(new Blob([new Uint8Array(d.data)]))
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()])
+}
+
+function previewFrom(index: number) {
+  if (store.pickedComic) openInViewer(store.pickedComic, index, message)
+}
 const containerRef = ref<HTMLElement>()
 
 const cover = computed<string | undefined>(() =>
@@ -39,6 +79,7 @@ watch(
     }
 
     reloadRelatedComics()
+    loadThumbs()
   },
 )
 
@@ -138,6 +179,29 @@ async function showComicDownloadDirInFileManager() {
             :comic-downloaded="store.pickedComic.isDownloaded === true" />
         </div>
       </div>
+    </div>
+    <div class="flex flex-col gap-1 mt-2">
+      <div class="flex items-center gap-2">
+        <span class="font-bold">預覽</span>
+        <span class="text-gray-5 text-xs">點縮圖 = 用看圖程式從那一頁開始看（會先把整本下載到暫存資料夾）</span>
+        <n-button size="tiny" type="primary" class="ml-auto" @click="previewFrom(0)">用看圖程式看全本</n-button>
+      </div>
+      <n-input v-model:value="viewerPath" size="tiny" placeholder="看圖程式路徑" />
+      <div class="flex flex-wrap gap-1">
+        <div
+          v-for="(src, i) in thumbs.slice(0, thumbLimit)"
+          :key="i"
+          class="w-28 h-40 bg-gray-1 flex items-center justify-center cursor-pointer relative overflow-hidden rounded hover:outline hover:outline-2 hover:outline-blue-5"
+          :title="`第 ${i + 1} 頁`"
+          @click="previewFrom(i)">
+          <img v-if="src" :src="src" class="max-w-full max-h-full object-contain" alt="" />
+          <span v-else class="text-gray-4 text-xs">{{ i + 1 }}</span>
+          <span class="absolute bottom-0 right-0 bg-black/60 text-white text-xs px-1">{{ i + 1 }}</span>
+        </div>
+      </div>
+      <n-button v-if="thumbs.length > thumbLimit" size="tiny" @click="thumbLimit = thumbs.length">
+        顯示全部 {{ thumbs.length }} 頁
+      </n-button>
     </div>
     <div class="flex flex-col gap-2 mt-1 pb-2">
       <div>

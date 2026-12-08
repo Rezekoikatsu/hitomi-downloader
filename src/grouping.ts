@@ -55,8 +55,16 @@ function keysOf(c: Comic): string[] {
   return [...keys]
 }
 
-function artistKey(c: Comic): string {
-  return [...c.artists, ...c.groups].map((a) => a.toLowerCase()).sort().join('|')
+/**
+ * 集數簽名：標題裡的數字（1、1.5、2…）和前編／後編之類的字。
+ * 只有簽名相同的才會被分在同一組，避免第 1 集、1.5 集、第 2 集被合併。
+ */
+const VOLUME_WORDS = /前編|後編|后编|中編|中编|上巻|下巻|上卷|下卷|完結編|完结编|総集編|总集编|番外編|番外编|after|extra|ex/giu
+export function volumeSig(c: Comic): string {
+  const t = stripNoise(c.title)
+  const nums = (t.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(parseFloat(n)))
+  const words = (t.match(VOLUME_WORDS) ?? []).map((w) => w.toLowerCase())
+  return [...nums, ...words].join(',')
 }
 
 class UnionFind {
@@ -131,13 +139,15 @@ export function groupComics(comics: Comic[]): ComicGroup[] {
   const uf = new UnionFind(n)
   const keyOwner = new Map<string, number>()
   const keys = comics.map(keysOf)
+  const sigs = comics.map(volumeSig)
   const idIndex = new Map(comics.map((c, i) => [c.id, i]))
 
   comics.forEach((c, i) => {
     // 1. 任何一個標題鍵相同
     for (const k of keys[i]) {
-      const o = keyOwner.get(k)
-      if (o === undefined) keyOwner.set(k, i)
+      const kk = k + '#' + sigs[i] // 集數不同就算標題鍵相同也不合併
+      const o = keyOwner.get(kk)
+      if (o === undefined) keyOwner.set(kk, i)
       else uf.union(o, i)
     }
     // 2. hitomi 自己標記的其他語言版本
@@ -146,22 +156,6 @@ export function groupComics(comics: Comic[]): ComicGroup[] {
       if (j !== undefined) uf.union(i, j)
     }
   })
-
-  // 3. 同作者，且一個標題是另一個的開頭（處理最後多一段字的版本）
-  for (let i = 0; i < n; i++) {
-    const ai = artistKey(comics[i])
-    if (!ai) continue
-    for (let j = i + 1; j < n; j++) {
-      if (uf.find(i) === uf.find(j) || artistKey(comics[j]) !== ai) continue
-      const hit = keys[i].some((a) =>
-        keys[j].some((b) => {
-          const [s, l] = a.length <= b.length ? [a, b] : [b, a]
-          return s.length >= 4 && l.startsWith(s)
-        }),
-      )
-      if (hit) uf.union(i, j)
-    }
-  }
 
   const buckets = new Map<number, number[]>()
   for (let i = 0; i < n; i++) {

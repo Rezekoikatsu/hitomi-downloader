@@ -47,6 +47,8 @@ pub fn run() {
             show_path_in_file_manager,
             get_cover_data,
             get_synced_comic,
+            get_thumbnail_urls,
+            preview_in_viewer,
         ])
         .events(tauri_specta::collect_events![
             LogEvent,

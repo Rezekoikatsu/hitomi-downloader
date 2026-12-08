@@ -405,3 +405,118 @@ pub fn get_synced_comic(app: AppHandle, mut comic: Comic) -> CommandResult<Comic
 
     Ok(comic)
 }
+
+// ---------------------------------------------------------------- 預覽（Reze 修改版）
+
+/// 取得每一頁的縮圖網址（用 get_cover_data 下載）
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn get_thumbnail_urls(
+    id: i32,
+    files: Vec<crate::hitomi::GalleryFiles>,
+) -> CommandResult<Vec<String>> {
+    let mut urls = Vec::with_capacity(files.len());
+    for file in &files {
+        let url = crate::hitomi::url_from_url_from_hash(
+            id,
+            file,
+            Some("webpbigtn"),
+            Some("webp"),
+            Some("tn"),
+        )
+        .await
+        .map_err(|err| CommandError::from("Failed to get thumbnail url", err))?;
+        urls.push(url);
+    }
+    Ok(urls)
+}
+
+/// 把整本下載到暫存資料夾，然後用 HoneyView（或其他看圖程式）從指定頁開啟
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn preview_in_viewer(
+    app: AppHandle,
+    hitomi_client: State<'_, HitomiClient>,
+    comic: Comic,
+    viewer_path: String,
+    start_index: u32,
+) -> CommandResult<String> {
+    use futures::StreamExt;
+    use tauri::Manager;
+
+    let client = hitomi_client.inner();
+    let run = async {
+        let base = app
+            .path()
+            .app_cache_dir()
+            .context("Failed to get cache dir")?
+            .join("preview");
+        let dir = base.join(comic.id.to_string());
+        std::fs::create_dir_all(&dir).context("Failed to create preview dir")?;
+
+        // 只保留最近 10 本的預覽
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
+                .filter_map(Result::ok)
+                .filter(|e| e.path().is_dir() && e.path() != dir)
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .collect();
+            dirs.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, old) in dirs.into_iter().skip(9) {
+                let _ = std::fs::remove_dir_all(old);
+            }
+        }
+
+        let mut urls = Vec::with_capacity(comic.files.len());
+        for file in &comic.files {
+            let url = crate::hitomi::image_url_from_image(comic.id, file, crate::hitomi::Ext::Webp)
+                .await
+                .context("Failed to get image url")?;
+            urls.push(url);
+        }
+
+        let results: Vec<anyhow::Result<()>> = futures::stream::iter(urls.into_iter().enumerate())
+            .map(|(i, url)| {
+                let dir = dir.clone();
+                async move {
+                    let path = dir.join(format!("{:04}.webp", i + 1));
+                    if path.exists() {
+                        return Ok(());
+                    }
+                    let data = client
+                        .get_img_data(&url)
+                        .await
+                        .context(format!("Failed to download `{url}`"))?;
+                    let tmp = dir.join(format!("{:04}.part", i + 1));
+                    std::fs::write(&tmp, &data)?;
+                    std::fs::rename(&tmp, &path)?;
+                    Ok(())
+                }
+            })
+            .buffer_unordered(8)
+            .collect()
+            .await;
+        let failed = results.iter().filter(|r| r.is_err()).count();
+        for err in results.into_iter().filter_map(Result::err) {
+            tracing::warn!(message = err.to_string_chain(), "preview image download failed");
+        }
+
+        let mut start = dir.join(format!("{:04}.webp", start_index + 1));
+        if !start.exists() {
+            start = dir.join("0001.webp");
+        }
+        std::process::Command::new(&viewer_path)
+            .arg(&start)
+            .spawn()
+            .context(format!("Failed to start `{viewer_path}`"))?;
+
+        Ok::<String, anyhow::Error>(if failed > 0 {
+            format!("{failed} 頁下載失敗")
+        } else {
+            String::new()
+        })
+    };
+    run.await
+        .map_err(|err| CommandError::from("Failed to preview", err))
+}
