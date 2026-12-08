@@ -43,6 +43,47 @@ const fixedQuery = ref<string>(localStorage.getItem(FIXED_KEY) ?? 'language:chin
 const fixedOn = ref<boolean>(localStorage.getItem(FIXED_ON_KEY) !== '0')
 watch(fixedQuery, (v) => localStorage.setItem(FIXED_KEY, v))
 watch(fixedOn, (v) => localStorage.setItem(FIXED_ON_KEY, v ? '1' : '0'))
+// ---- 搜尋歷史與最愛（Reze 修改版）----
+const HISTORY_KEY = 'hitomi-downloader.searchHistory'
+const FAV_KEY = 'hitomi-downloader.searchFavorites'
+function loadList(k: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(k) ?? '[]')
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+const history = ref<string[]>(loadList(HISTORY_KEY))
+const favorites = ref<string[]>(loadList(FAV_KEY))
+const historyShowing = ref<boolean>(false)
+watch(history, (v) => localStorage.setItem(HISTORY_KEY, JSON.stringify(v)), { deep: true })
+watch(favorites, (v) => localStorage.setItem(FAV_KEY, JSON.stringify(v)), { deep: true })
+function addHistory(q: string) {
+  q = q.trim()
+  if (!q) return
+  history.value = [q, ...history.value.filter((x) => x !== q)].slice(0, 50)
+}
+function isFav(q: string): boolean {
+  return favorites.value.includes(q.trim())
+}
+function toggleFav(q: string) {
+  q = q.trim()
+  if (!q) return
+  favorites.value = isFav(q) ? favorites.value.filter((x) => x !== q) : [...favorites.value, q]
+}
+function moveFav(i: number, d: number) {
+  const j = i + d
+  if (j < 0 || j >= favorites.value.length) return
+  const list = favorites.value.slice()
+  ;[list[i], list[j]] = [list[j], list[i]]
+  favorites.value = list
+}
+function useQuery(q: string) {
+  historyShowing.value = false
+  search(q, 1)
+}
+
 function withFixed(query: string): string {
   if (!fixedOn.value) return query
   const have = new Set(query.toLowerCase().split(/\s+/).filter(Boolean))
@@ -155,6 +196,7 @@ async function search(query: string, pageNum: number) {
   suggestionsShowing.value = false
 
   // TODO: support sort by popularity
+  addHistory(query)
   const result = await commands.search(withFixed(query), pageNum, false)
   if (result.status === 'error') {
     console.error(result.error)
@@ -362,6 +404,47 @@ defineExpose({ search })
         </template>
       </n-button>
     </n-input-group>
+
+    <div class="flex items-center gap-1 box-border px-2 text-sm flex-wrap">
+      <n-button
+        size="tiny"
+        :type="isFav(searchInput) ? 'warning' : 'default'"
+        :disabled="!searchInput.trim()"
+        :title="isFav(searchInput) ? '從最愛移除目前的搜尋' : '把目前的搜尋加到最愛'"
+        @click="toggleFav(searchInput)">
+        {{ isFav(searchInput) ? '★ 已在最愛' : '☆ 加到最愛' }}
+      </n-button>
+      <n-popover v-model:show="historyShowing" trigger="click" placement="bottom-start" :width="520" scrollable style="max-height: 60vh">
+        <template #trigger>
+          <n-button size="tiny">歷史搜尋 ({{ history.length }})</n-button>
+        </template>
+        <div class="flex flex-col gap-1">
+          <div v-if="history.length === 0" class="text-gray-5">還沒有搜尋紀錄</div>
+          <div v-for="q in history" :key="q" class="flex items-center gap-1 hover:bg-gray-1 rounded px-1">
+            <n-button text size="tiny" :type="isFav(q) ? 'warning' : 'default'" :title="isFav(q) ? '從最愛移除' : '加到最愛'" @click="toggleFav(q)">
+              {{ isFav(q) ? '★' : '☆' }}
+            </n-button>
+            <div class="flex-1 min-w-0 truncate cursor-pointer hover:text-blue-5" :title="q" @click="useQuery(q)">{{ q }}</div>
+            <n-button text size="tiny" title="刪除這筆紀錄" @click="history = history.filter((x) => x !== q)">×</n-button>
+          </div>
+          <n-button v-if="history.length > 0" size="tiny" class="mt-1" @click="history = []">清除全部歷史</n-button>
+        </div>
+      </n-popover>
+      <span v-if="favorites.length > 0" class="text-gray-5 ml-1">最愛：</span>
+      <n-tag
+        v-for="(q, i) in favorites"
+        :key="q"
+        size="small"
+        type="warning"
+        closable
+        class="cursor-pointer"
+        :title="'點擊搜尋：' + q + '\n右鍵：往前移'"
+        @click="useQuery(q)"
+        @contextmenu.prevent="moveFav(i, -1)"
+        @close="toggleFav(q)">
+        {{ q }}
+      </n-tag>
+    </div>
 
     <div class="flex items-center gap-2 box-border px-2 text-sm">
       <n-switch v-model:value="fixedOn" size="small" />
