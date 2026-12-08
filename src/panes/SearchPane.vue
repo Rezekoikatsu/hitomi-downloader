@@ -3,6 +3,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { commands, Suggestion } from '../bindings.ts'
 import { SelectOption, useMessage, useNotification } from 'naive-ui'
 import ComicCard from '../components/ComicCard.vue'
+import ComicGroupCard from '../components/ComicGroupCard.vue'
+import { ComicGroup, groupComics } from '../grouping.ts'
+import { Comic } from '../bindings.ts'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
 import { PhMagnifyingGlass, PhArrowRight } from '@phosphor-icons/vue'
@@ -31,6 +34,61 @@ const {
 } = useSuggestion()
 
 const searching = ref<boolean>(false)
+
+// ---- 分組模式（Reze 修改版）----
+const GROUP_KEY = 'hitomi-downloader.grouped'
+const WINDOW_KEY = 'hitomi-downloader.groupWindow'
+const grouped = ref<boolean>(localStorage.getItem(GROUP_KEY) !== '0')
+const groupWindow = ref<number>(parseInt(localStorage.getItem(WINDOW_KEY) ?? '100') || 100)
+const groups = ref<ComicGroup[]>([])
+const groupLoading = ref<boolean>(false)
+const groupPage = ref<number>(1)
+const groupWindowOptions = [50, 100, 200, 300].map((n) => ({ label: `每頁抓 ${n} 本來分組`, value: n }))
+const groupTotalPage = computed<number>(() => {
+  const ids = store.searchResult?.ids ?? []
+  return Math.max(1, Math.ceil(ids.length / groupWindow.value))
+})
+
+watch(grouped, (v) => {
+  localStorage.setItem(GROUP_KEY, v ? '1' : '0')
+  if (v && store.searchResult !== undefined) loadGroupedPage(1)
+})
+watch(groupWindow, (v) => {
+  localStorage.setItem(WINDOW_KEY, String(v))
+  if (grouped.value && store.searchResult !== undefined) loadGroupedPage(1)
+})
+
+async function loadGroupedPage(pageNum: number) {
+  if (store.searchResult === undefined) return
+  const ids = store.searchResult.ids
+  const slice = ids.slice((pageNum - 1) * groupWindow.value, pageNum * groupWindow.value)
+  groupPage.value = pageNum
+  groupLoading.value = true
+  try {
+    const subPages = Math.ceil(slice.length / 25)
+    const comics: Comic[] = []
+    // 一次抓 2 個子頁（50 本），避免同時對 hitomi 發太多請求
+    for (let p = 1; p <= subPages; p += 2) {
+      const batch = [p, p + 1].filter((x) => x <= subPages).map((x) => commands.getPage(slice, x))
+      for (const r of await Promise.all(batch)) {
+        if (r.status === 'error') {
+          console.error(r.error)
+          continue
+        }
+        comics.push(...r.data.comics)
+      }
+    }
+    groups.value = groupComics(comics)
+    const map = new Map<number, Comic[]>()
+    for (const g of groups.value) for (const c of g.comics) map.set(c.id, g.comics)
+    store.groupOf = map
+  } finally {
+    groupLoading.value = false
+  }
+  if (comicCardContainerRef.value !== undefined) {
+    comicCardContainerRef.value.scrollTo({ top: 0, behavior: 'instant' })
+  }
+}
 
 watch(
   () => store.searchResult,
@@ -63,10 +121,15 @@ async function search(query: string, pageNum: number) {
   store.searchResult = result.data
 
   searching.value = false
+  if (grouped.value) await loadGroupedPage(1)
 }
 
 async function handlePageChange(pageNum: number) {
   if (store.searchResult === undefined) {
+    return
+  }
+  if (grouped.value) {
+    await loadGroupedPage(pageNum)
     return
   }
 
@@ -274,8 +337,32 @@ defineExpose({ search })
       </n-button>
     </n-input-group>
 
+    <div class="flex items-center gap-2 box-border px-2 text-sm">
+      <n-switch v-model:value="grouped" size="small" />
+      <span>同名漫畫分組（無修正、新的優先，tag 合併）</span>
+      <n-select
+        v-if="grouped"
+        v-model:value="groupWindow"
+        :options="groupWindowOptions"
+        size="tiny"
+        class="w-44 ml-auto" />
+      <span v-if="grouped && store.searchResult !== undefined" class="text-gray-5 whitespace-nowrap">
+        {{ groups.length }} 組 / 共 {{ store.searchResult.ids.length }} 本
+      </span>
+    </div>
+
+    <n-spin
+      v-if="store.searchResult !== undefined && grouped"
+      :show="groupLoading"
+      class="min-h-0 flex-1 flex flex-col"
+      content-class="h-full flex flex-col">
+      <div ref="comicCardContainerRef" class="flex flex-col gap-row-2 overflow-auto box-border px-2 h-full">
+        <comic-group-card v-for="g in groups" :key="g.key" :group="g" :search="search" />
+      </div>
+    </n-spin>
+
     <div
-      v-if="store.searchResult !== undefined"
+      v-if="store.searchResult !== undefined && !grouped"
       ref="comicCardContainerRef"
       class="flex flex-col gap-row-2 overflow-auto box-border px-2">
       <comic-card
@@ -288,8 +375,8 @@ defineExpose({ search })
     <n-pagination
       v-if="store.searchResult !== undefined"
       class="box-border p-2 pt-0 mt-auto"
-      :page-count="store.searchResult.totalPage"
-      :page="currentPage"
+      :page-count="grouped ? groupTotalPage : store.searchResult.totalPage"
+      :page="grouped ? groupPage : currentPage"
       @update:page="handlePageChange" />
   </div>
 </template>

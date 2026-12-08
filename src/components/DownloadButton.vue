@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { commands } from '../bindings.ts'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
+import { mergeComicInfo } from '../grouping.ts'
 
 const { t } = useI18n()
 
@@ -62,7 +63,15 @@ async function onButtonClick() {
       console.error(result.error)
       return
     }
-    const comic = result.data
+    let comic = result.data
+    // 分組模式：把同組其他版本的 tag / 角色 / 系列合併進來再下載（寫進 metadata.json）
+    const group = store.groupOf.get(props.comicId)
+    if (group !== undefined && group.length > 1) {
+      comic = mergeComicInfo(
+        comic,
+        group.filter((c) => c.id !== comic.id),
+      )
+    }
     await commands.createDownloadTask(comic)
   }
 }

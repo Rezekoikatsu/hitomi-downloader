@@ -1,0 +1,60 @@
+name: build-reze
+
+# 推送到 reze 分支或手動執行時，編譯 Windows 免安裝版 exe，並發佈成 GitHub Release「reze-latest」
+on:
+  push:
+    branches: [reze]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Install frontend dependencies
+        run: pnpm install
+
+      - name: Build (no installer)
+        run: pnpm tauri build --no-bundle
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Copy-Item src-tauri/target/release/hitomi-downloader.exe artifacts/hitomi-downloader-reze.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hitomi-downloader-reze
+          path: artifacts/hitomi-downloader-reze.exe
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: reze-latest
+          name: hitomi-downloader (Reze 修改版)
+          body: 同名漫畫分組、無修正與新版本優先、下載時合併整組 tag。
+          prerelease: true
+          files: artifacts/hitomi-downloader-reze.exe
