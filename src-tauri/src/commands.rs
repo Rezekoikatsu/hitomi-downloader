@@ -200,10 +200,10 @@ pub fn get_downloaded_comics(config: State<RwLock<Config>>) -> Vec<Comic> {
         if path.is_dir() {
             continue;
         }
-        if entry.file_name() != "metadata.json" {
+        if entry.file_name() != "metadata.json" && !crate::types::is_archive(path) {
             continue;
         }
-        // now the entry is the metadata.json file
+        // now the entry is the metadata.json file (or a cbz/zip)
         let metadata = match path
             .metadata()
             .map_err(anyhow::Error::from)
@@ -243,7 +243,12 @@ pub fn get_downloaded_comics(config: State<RwLock<Config>>) -> Vec<Comic> {
     // Create Comic from metadata file
     let mut downloaded_comics = Vec::new();
     for (metadata_path, _) in metadata_path_with_modify_time {
-        match Comic::from_metadata(&metadata_path).context(format!(
+        let from = if crate::types::is_archive(&metadata_path) {
+            Comic::from_archive(&metadata_path)
+        } else {
+            Comic::from_metadata(&metadata_path)
+        };
+        match from.context(format!(
             "Failed to create Comic from metadata `{}`",
             metadata_path.display()
         )) {

@@ -13,7 +13,7 @@ use crate::{
 };
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 #[allow(clippy::struct_field_names)]
 pub struct Comic {
     pub id: i32,
@@ -157,6 +157,27 @@ impl Comic {
         Ok(comic)
     }
 
+    /// Reze 修改版：從 cbz/zip 裡的 metadata.json 建立 Comic（找不到就用檔名的 ID 和標題）
+    pub fn from_archive(archive_path: &Path) -> anyhow::Result<Comic> {
+        let mut comic = read_archive_metadata(archive_path).unwrap_or_default();
+        if comic.id == 0 {
+            comic.id = archive_id(archive_path).context(format!(
+                "No metadata.json and no id in file name `{}`",
+                archive_path.display()
+            ))?;
+        }
+        if comic.title.is_empty() {
+            let stem = archive_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            comic.title = match stem.rsplit_once('-') {
+                Some((t, _)) => t.trim().to_string(),
+                None => stem,
+            };
+        }
+        comic.comic_download_dir = Some(archive_path.to_path_buf());
+        comic.is_downloaded = Some(true);
+        Ok(comic)
+    }
+
     /// Update fields based on the metadata file in the download directory
     ///
     /// Update fields and logic:
@@ -174,6 +195,15 @@ impl Comic {
         {
             let path = entry.path();
             if path.is_dir() {
+                continue;
+            }
+            // Reze 修改版：已整理成 cbz/zip（檔名結尾是「- ID」）也算已下載
+            if is_archive(path) {
+                if archive_id(path) == Some(self.id) {
+                    self.comic_download_dir = Some(path.to_path_buf());
+                    self.is_downloaded = Some(true);
+                    break;
+                }
                 continue;
             }
             if entry.file_name() != "metadata.json" {
@@ -294,4 +324,33 @@ pub struct Language {
     pub galleryid: i32,
     pub language_localname: String,
     pub name: String,
+}
+
+// ---------------------------------------------------------------- cbz/zip（Reze 修改版）
+pub fn is_archive(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cbz") || e.eq_ignore_ascii_case("zip"))
+}
+
+/// 「標題 - 1234567.cbz」→ 1234567
+pub fn archive_id(path: &Path) -> Option<i32> {
+    let stem = path.file_stem()?.to_string_lossy().to_string();
+    let (_, id) = stem.rsplit_once('-')?;
+    id.trim().parse().ok()
+}
+
+fn read_archive_metadata(path: &Path) -> anyhow::Result<Comic> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let mut zip = zip::ZipArchive::new(file)?;
+    let name = zip
+        .file_names()
+        .find(|n| n.eq_ignore_ascii_case("metadata.json"))
+        .map(str::to_string)
+        .context("metadata.json not found")?;
+    let mut text = String::new();
+    zip.by_name(&name)?.read_to_string(&mut text)?;
+    let comic: Comic = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    Ok(comic)
 }

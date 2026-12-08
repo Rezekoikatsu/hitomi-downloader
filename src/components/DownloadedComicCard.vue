@@ -15,6 +15,8 @@ const props = defineProps<{
 const store = useStore()
 
 const cover = computed<string | undefined>(() => store.covers.get(props.comic.id))
+// Reze 修改版：已整理成 cbz 的不能再匯出
+const isArchive = computed<boolean>(() => /\.(cbz|zip)$/i.test(props.comic.comicDownloadDir ?? ''))
 
 onMounted(() => {
   if (cover.value !== undefined) {
@@ -136,10 +138,11 @@ async function showComicDownloadDirInFileManager() {
           <n-button size="tiny" @click="showComicDownloadDirInFileManager">
             {{ t('common.open_directory') }}
           </n-button>
-          <n-button type="primary" class="ml-auto" size="tiny" @click="exportPdf">
+          <span v-if="isArchive" class="ml-auto text-gray-5 text-xs">已整理成 cbz</span>
+          <n-button v-if="!isArchive" type="primary" class="ml-auto" size="tiny" @click="exportPdf">
             {{ t('common.export_pdf') }}
           </n-button>
-          <n-button type="primary" size="tiny" @click="exportCbz">
+          <n-button v-if="!isArchive" type="primary" size="tiny" @click="exportCbz">
             {{ t('common.export_cbz') }}
           </n-button>
         </div>
