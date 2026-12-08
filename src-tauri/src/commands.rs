@@ -473,15 +473,20 @@ pub async fn preview_in_viewer(
             }
         }
 
-        let mut urls = Vec::with_capacity(comic.files.len());
-        for file in &comic.files {
+        // 預覽最多只下載 30 頁：從點選的那一頁開始往後 30 頁
+        const PREVIEW_PAGES: usize = 30;
+        let total = comic.files.len();
+        let first = (start_index as usize).min(total.saturating_sub(1));
+        let last = (first + PREVIEW_PAGES).min(total);
+        let mut urls = Vec::with_capacity(last - first);
+        for (i, file) in comic.files.iter().enumerate().take(last).skip(first) {
             let url = crate::hitomi::image_url_from_image(comic.id, file, crate::hitomi::Ext::Webp)
                 .await
                 .context("Failed to get image url")?;
-            urls.push(url);
+            urls.push((i, url));
         }
 
-        let results: Vec<anyhow::Result<()>> = futures::stream::iter(urls.into_iter().enumerate())
+        let results: Vec<anyhow::Result<()>> = futures::stream::iter(urls.into_iter())
             .map(|(i, url)| {
                 let dir = dir.clone();
                 async move {

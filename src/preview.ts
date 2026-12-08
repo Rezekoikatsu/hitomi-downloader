@@ -25,7 +25,8 @@ export async function openInViewer(comic: Comic, startIndex: number, message: Me
     return
   }
   busy = true
-  const m = message.loading(`下載預覽中（${comic.files.length} 頁）…`, { duration: 0 })
+  const pages = Math.min(30, comic.files.length - startIndex)
+  const m = message.loading(`下載預覽中（第 ${startIndex + 1} 頁起 ${pages} 頁）…`, { duration: 0 })
   try {
     const r = await commands.previewInViewer(comic, getViewerPath(), startIndex)
     if (r.status === 'error') {

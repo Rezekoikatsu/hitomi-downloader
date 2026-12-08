@@ -183,8 +183,8 @@ async function showComicDownloadDirInFileManager() {
     <div class="flex flex-col gap-1 mt-2">
       <div class="flex items-center gap-2">
         <span class="font-bold">預覽</span>
-        <span class="text-gray-5 text-xs">點縮圖 = 用看圖程式從那一頁開始看（會先把整本下載到暫存資料夾）</span>
-        <n-button size="tiny" type="primary" class="ml-auto" @click="previewFrom(0)">用看圖程式看全本</n-button>
+        <span class="text-gray-5 text-xs">點縮圖 = 用看圖程式從那一頁開始看（下載該頁起最多 30 頁到暫存資料夾）</span>
+        <n-button size="tiny" type="primary" class="ml-auto" @click="previewFrom(0)">用看圖程式預覽（前 30 頁）</n-button>
       </div>
       <n-input v-model:value="viewerPath" size="tiny" placeholder="看圖程式路徑" />
       <div class="flex flex-wrap gap-1">
