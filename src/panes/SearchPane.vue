@@ -4,7 +4,8 @@ import { commands, Suggestion } from '../bindings.ts'
 import { SelectOption, useMessage, useNotification } from 'naive-ui'
 import ComicCard from '../components/ComicCard.vue'
 import ComicGroupCard from '../components/ComicGroupCard.vue'
-import { ComicGroup, groupComics } from '../grouping.ts'
+import { ComicGroup, coverCandidates, groupComics } from '../grouping.ts'
+import { similarCoverPairs } from '../coverHash.ts'
 import { Comic } from '../bindings.ts'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
@@ -58,6 +59,10 @@ const grouped = ref<boolean>(localStorage.getItem(GROUP_KEY) !== '0')
 const groupWindow = ref<number>(parseInt(localStorage.getItem(WINDOW_KEY) ?? '100') || 100)
 const groups = ref<ComicGroup[]>([])
 const groupLoading = ref<boolean>(false)
+const COVER_KEY = 'hitomi-downloader.coverCompare'
+const coverCompare = ref<boolean>(localStorage.getItem(COVER_KEY) !== '0')
+const coverProgress = ref<string>('')
+let groupToken = 0
 const groupPage = ref<number>(1)
 const groupWindowOptions = [50, 100, 200, 300].map((n) => ({ label: `每頁抓 ${n} 本來分組`, value: n }))
 const groupTotalPage = computed<number>(() => {
@@ -68,6 +73,10 @@ const groupTotalPage = computed<number>(() => {
 watch(grouped, (v) => {
   localStorage.setItem(GROUP_KEY, v ? '1' : '0')
   if (v && store.searchResult !== undefined) loadGroupedPage(1)
+})
+watch(coverCompare, (v) => {
+  localStorage.setItem(COVER_KEY, v ? '1' : '0')
+  if (grouped.value && store.searchResult !== undefined) loadGroupedPage(groupPage.value)
 })
 watch(groupWindow, (v) => {
   localStorage.setItem(WINDOW_KEY, String(v))
@@ -80,6 +89,8 @@ async function loadGroupedPage(pageNum: number) {
   const slice = ids.slice((pageNum - 1) * groupWindow.value, pageNum * groupWindow.value)
   groupPage.value = pageNum
   groupLoading.value = true
+  const token = ++groupToken
+  coverProgress.value = ''
   try {
     const subPages = Math.ceil(slice.length / 25)
     const comics: Comic[] = []
@@ -94,10 +105,26 @@ async function loadGroupedPage(pageNum: number) {
         comics.push(...r.data.comics)
       }
     }
-    groups.value = groupComics(comics)
-    const map = new Map<number, Comic[]>()
-    for (const g of groups.value) for (const c of g.comics) map.set(c.id, g.comics)
-    store.groupOf = map
+    const applyGroups = (extra: [number, number][]) => {
+      groups.value = groupComics(comics, extra)
+      const map = new Map<number, Comic[]>()
+      for (const g of groups.value) for (const c of g.comics) map.set(c.id, g.comics)
+      store.groupOf = map
+    }
+    applyGroups([])
+    groupLoading.value = false
+    // 第二階段：封面相似度（背景進行，完成後重新分組）
+    if (coverCompare.value) {
+      const pairs = coverCandidates(comics, groups.value)
+      if (pairs.length > 0) {
+        const extra = await similarCoverPairs(pairs, 8, (d, t) => {
+          if (token === groupToken) coverProgress.value = `比對封面 ${d}/${t}`
+        })
+        if (token !== groupToken) return
+        coverProgress.value = extra.length > 0 ? `封面比對：多合併 ${extra.length} 組` : ''
+        if (extra.length > 0) applyGroups(extra)
+      }
+    }
   } finally {
     groupLoading.value = false
   }
@@ -372,6 +399,8 @@ defineExpose({ search })
         :options="groupWindowOptions"
         size="tiny"
         class="w-44 ml-auto" />
+      <n-checkbox v-if="grouped" v-model:checked="coverCompare" size="small">比對封面</n-checkbox>
+      <span v-if="grouped && coverProgress" class="text-blue-5 whitespace-nowrap">{{ coverProgress }}</span>
       <span v-if="grouped && store.searchResult !== undefined" class="text-gray-5 whitespace-nowrap">
         {{ groups.length }} 組 / 共 {{ store.searchResult.ids.length }} 本
       </span>

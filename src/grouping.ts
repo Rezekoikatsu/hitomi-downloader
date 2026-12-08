@@ -25,6 +25,8 @@ export function isDecensored(c: Comic): boolean {
 
 function stripNoise(s: string): string {
   let out = s.normalize('NFKC').toLowerCase()
+  // 開頭的 hitomi / nhentai ID，例如「1764122-[Meme50] ...」
+  out = out.replace(/^\s*\d{5,}\s*[-_ ]\s*/, ' ')
   // 去掉括號內容：[] () {} 【】 （） 「」不去（常是標題本體）
   for (let i = 0; i < 3; i++) {
     out = out.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|【[^】]*】|〔[^〕]*〕/g, ' ')
@@ -62,7 +64,10 @@ function keysOf(c: Comic): string[] {
 const VOLUME_WORDS = /前編|後編|后编|中編|中编|上巻|下巻|上卷|下卷|完結編|完结编|総集編|总集编|番外編|番外编|after|extra|ex/giu
 export function volumeSig(c: Comic): string {
   const t = stripNoise(c.title)
-  const nums = (t.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(parseFloat(n)))
+  const nums = (t.match(/\d+(?:\.\d+)?/g) ?? [])
+    .map((n) => parseFloat(n))
+    .filter((n) => n < 1000) // 年份、ID 之類的大數字不算集數
+    .map((n) => String(n))
   const words = (t.match(VOLUME_WORDS) ?? []).map((w) => w.toLowerCase())
   return [...nums, ...words].join(',')
 }
@@ -134,12 +139,37 @@ export function mergeComicInfo(base: Comic, others: Comic[]): Comic {
   }
 }
 
-export function groupComics(comics: Comic[]): ComicGroup[] {
+/** 適合用封面相似度再比對一次的組合：同作者、頁數相近、集數相容、目前不同組 */
+export function coverCandidates(comics: Comic[], groups: ComicGroup[]): [Comic, Comic][] {
+  const groupOf = new Map<number, string>()
+  for (const g of groups) for (const c of g.comics) groupOf.set(c.id, g.key)
+  const artist = (c: Comic) => c.artists.map((a) => a.toLowerCase()).sort().join('|')
+  const out: [Comic, Comic][] = []
+  for (let i = 0; i < comics.length; i++) {
+    const a = comics[i]
+    if (!artist(a)) continue
+    for (let j = i + 1; j < comics.length; j++) {
+      const b = comics[j]
+      if (groupOf.get(a.id) === groupOf.get(b.id)) continue
+      if (artist(a) !== artist(b)) continue
+      if (Math.abs(a.files.length - b.files.length) > 4) continue
+      const sa = volumeSig(a)
+      const sb = volumeSig(b)
+      if (sa && sb && sa !== sb) continue
+      out.push([a, b])
+    }
+  }
+  return out
+}
+
+export function groupComics(comics: Comic[], extraPairs: [number, number][] = []): ComicGroup[] {
   const n = comics.length
   const uf = new UnionFind(n)
   const keyOwner = new Map<string, number>()
   const keys = comics.map(keysOf)
   const sigs = comics.map(volumeSig)
+  const coverOwner = new Map<string, number>()
+  const hashSets = comics.map((c) => new Set(c.files.map((f) => f.hash)))
   const idIndex = new Map(comics.map((c, i) => [c.id, i]))
 
   comics.forEach((c, i) => {
@@ -150,12 +180,36 @@ export function groupComics(comics: Comic[]): ComicGroup[] {
       if (o === undefined) keyOwner.set(kk, i)
       else uf.union(o, i)
     }
-    // 2. hitomi 自己標記的其他語言版本
+    // 2. 封面圖片 hash 相同，或有 3 頁以上的圖片 hash 相同（同一份原稿）
+    const cover = c.files[0]?.hash
+    if (cover) {
+      const o = coverOwner.get(cover)
+      if (o === undefined) coverOwner.set(cover, i)
+      else uf.union(o, i)
+    }
+    // 3. hitomi 自己標記的其他語言版本
     for (const l of c.languages) {
       const j = idIndex.get(l.galleryid)
       if (j !== undefined) uf.union(i, j)
     }
   })
+
+  // 多頁 hash 相同（要 3 頁以上，避免翻譯組共用的宣傳頁誤判）
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (uf.find(i) === uf.find(j)) continue
+      const [small, big] = hashSets[i].size <= hashSets[j].size ? [hashSets[i], hashSets[j]] : [hashSets[j], hashSets[i]]
+      let same = 0
+      for (const h of small) if (big.has(h) && ++same >= 3) break
+      if (same >= 3) uf.union(i, j)
+    }
+  }
+  // 4. 外部提供的配對（封面相似度）
+  for (const [a, b] of extraPairs) {
+    const i = idIndex.get(a)
+    const j = idIndex.get(b)
+    if (i !== undefined && j !== undefined) uf.union(i, j)
+  }
 
   const buckets = new Map<number, number[]>()
   for (let i = 0; i < n; i++) {
