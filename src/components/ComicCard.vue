@@ -60,7 +60,7 @@ async function showComicDownloadDirInFileManager() {
         class="w-24 object-contain mr-4 cursor-pointer transition-transform duration-200 hover:scale-108"
         :src="cover"
         alt=""
-        @click="pickComic" />
+        @click="openInViewer(comic, 0, message)" />
       <n-icon v-else size="50" class="w-28 h-full flex items-center justify-center flex-shrink-0">
         <PhArrowClockwise
           class="cursor-pointer transition-transform duration-500 hover:rotate-360"
@@ -70,7 +70,7 @@ async function showComicDownloadDirInFileManager() {
         <div
           class="font-bold text-xl line-clamp-2 cursor-pointer transition-colors duration-200 hover:text-blue-5"
           v-html="comic.title"
-          @click="pickComic" />
+          @click="openInViewer(comic, 0, message)" />
         <div class="flex items-center gap-col-1">
           <div class="whitespace-nowrap">{{ t('common.artist') }}</div>
           <n-button
@@ -125,7 +125,7 @@ async function showComicDownloadDirInFileManager() {
           <n-button v-if="comic.isDownloaded === true" size="tiny" @click="showComicDownloadDirInFileManager">
             {{ t('common.open_directory') }}
           </n-button>
-          <n-button size="tiny" class="ml-auto mr-1" @click="openInViewer(comic, 0, message)">用看圖程式預覽</n-button>
+          <n-button size="tiny" class="ml-auto mr-1" @click="pickComic">詳情</n-button>
           <download-button
             type="primary"
             size="tiny"

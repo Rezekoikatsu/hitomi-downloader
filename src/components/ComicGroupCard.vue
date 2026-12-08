@@ -6,6 +6,8 @@ import { ComicGroup, isDecensored } from '../grouping.ts'
 import ComicCard from './ComicCard.vue'
 import DownloadButton from './DownloadButton.vue'
 import { Comic } from '../bindings.ts'
+import { useMessage } from 'naive-ui'
+import { openInViewer } from '../preview.ts'
 
 const props = defineProps<{
   group: ComicGroup
@@ -14,6 +16,7 @@ const props = defineProps<{
 
 const store = useStore()
 const expanded = ref<boolean>(false)
+const message = useMessage()
 
 const others = computed<Comic[]>(() => props.group.comics.slice(1))
 const best = computed<Comic>(() => props.group.comics[0])
@@ -55,14 +58,15 @@ function shortDate(d: string): string {
           <n-tag v-if="isDecensored(c)" size="tiny" type="error" :bordered="false">無修正</n-tag>
           <div
             class="flex-1 min-w-0 truncate cursor-pointer hover:text-blue-5"
-            :title="c.title + (c.japaneseTitle ? '\n' + c.japaneseTitle : '')"
-            @click="pickComic(c)">
+            :title="'點擊用看圖程式預覽\n' + c.title + (c.japaneseTitle ? '\n' + c.japaneseTitle : '')"
+            @click="openInViewer(c, 0, message)">
             {{ c.title }}
           </div>
           <span class="text-gray-5 text-xs whitespace-nowrap">{{ c.languageLocalname }}</span>
           <span class="text-gray-5 text-xs whitespace-nowrap">{{ shortDate(c.date) }}</span>
           <span class="text-gray-5 text-xs whitespace-nowrap">{{ c.files.length }}P</span>
           <span class="text-gray-5 text-xs whitespace-nowrap">{{ c.tags.length }} tag</span>
+          <n-button size="tiny" @click="pickComic(c)">詳情</n-button>
           <download-button size="tiny" :comic-id="c.id" :comic-downloaded="c.isDownloaded === true" />
         </div>
       </div>
