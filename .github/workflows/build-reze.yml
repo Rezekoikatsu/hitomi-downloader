@@ -6,6 +6,10 @@ on:
     branches: [reze]
   workflow_dispatch:
 
+concurrency:
+  group: build-reze
+  cancel-in-progress: true
+
 permissions:
   contents: write
 

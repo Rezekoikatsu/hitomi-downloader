@@ -35,6 +35,22 @@ const {
 
 const searching = ref<boolean>(false)
 
+// ---- 固定條件（Reze 修改版）：每次搜尋自動加上，例如 language:chinese ----
+const FIXED_KEY = 'hitomi-downloader.fixedQuery'
+const FIXED_ON_KEY = 'hitomi-downloader.fixedQueryOn'
+const fixedQuery = ref<string>(localStorage.getItem(FIXED_KEY) ?? 'language:chinese')
+const fixedOn = ref<boolean>(localStorage.getItem(FIXED_ON_KEY) !== '0')
+watch(fixedQuery, (v) => localStorage.setItem(FIXED_KEY, v))
+watch(fixedOn, (v) => localStorage.setItem(FIXED_ON_KEY, v ? '1' : '0'))
+function withFixed(query: string): string {
+  if (!fixedOn.value) return query
+  const have = new Set(query.toLowerCase().split(/\s+/).filter(Boolean))
+  const add = fixedQuery.value
+    .split(/\s+/)
+    .filter((w) => w && !have.has(w.toLowerCase()))
+  return [...add, query].filter(Boolean).join(' ').trim()
+}
+
 // ---- 分組模式（Reze 修改版）----
 const GROUP_KEY = 'hitomi-downloader.grouped'
 const WINDOW_KEY = 'hitomi-downloader.groupWindow'
@@ -112,7 +128,7 @@ async function search(query: string, pageNum: number) {
   suggestionsShowing.value = false
 
   // TODO: support sort by popularity
-  const result = await commands.search(query, pageNum, false)
+  const result = await commands.search(withFixed(query), pageNum, false)
   if (result.status === 'error') {
     console.error(result.error)
     searching.value = false
@@ -319,6 +335,16 @@ defineExpose({ search })
         </template>
       </n-button>
     </n-input-group>
+
+    <div class="flex items-center gap-2 box-border px-2 text-sm">
+      <n-switch v-model:value="fixedOn" size="small" />
+      <span class="whitespace-nowrap">固定條件</span>
+      <n-input
+        v-model:value="fixedQuery"
+        size="tiny"
+        :disabled="!fixedOn"
+        placeholder="每次搜尋都會自動加上，例如 language:chinese -tag:ai_generated" />
+    </div>
 
     <n-input-group class="box-border px-2">
       <FloatLabelInput
